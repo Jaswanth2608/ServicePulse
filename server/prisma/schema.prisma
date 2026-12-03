@@ -1,0 +1,97 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User model - represents a ServicePulse user
+// One user can have multiple monitors
+model User {
+  id          String      @id @default(cuid())
+  googleId    String      @unique
+  email       String      @unique
+  name        String
+  createdAt   DateTime    @default(now())
+  monitors    Monitor[]
+
+  @@index([email])
+}
+
+// Monitor model - represents an API endpoint to monitor
+// Fields added per requirements:
+// - status: current health status (UP/DOWN/PAUSED)
+// - consecutiveFailures: for incident detection (3 failures = incident)
+// - consecutiveSuccesses: for incident resolution (2 successes = resolve)
+// - lastCheckedAt: when last checked
+// - isPublic: shareable status page
+// - slug: unique public URL identifier
+model Monitor {
+  id              String    @id @default(cuid())
+  userId          String
+  name            String
+  url             String
+  method          String    @default("GET")
+  expectedStatus  Int?
+  isActive        Boolean   @default(true)
+  timeoutMs       Int       @default(10000)
+
+  status               MonitorStatus @default(UP)
+  consecutiveFailures  Int   @default(0)
+  consecutiveSuccesses Int   @default(0)
+  lastCheckedAt       DateTime?
+
+  isPublic Boolean @default(false)
+  slug     String? @unique
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user      User        @relation(fields: [userId], references: [id])
+  checks    HealthCheck[]
+  incidents Incident[]
+
+  @@index([slug])
+  @@index([status])
+}
+
+enum MonitorStatus {
+  UP
+  DOWN
+  PAUSED
+}
+
+// HealthCheck model - records each health check result
+// Stored for analytics and debugging
+model HealthCheck {
+  id             Int       @id @default(autoincrement())
+  monitorId      String
+  statusCode     Int?
+  responseTimeMs Float?
+  isOk           Boolean
+  error          String?
+  createdAt      DateTime  @default(now())
+
+  monitor Monitor @relation(fields: [monitorId], references: [id])
+
+  @@index([monitorId, createdAt])
+  @@index([createdAt])
+}
+
+// Incident model - tracks open/resolved incidents
+// Created when 3 consecutive failures occur
+// Resolved after 2 consecutive successes
+model Incident {
+  id         String    @id @default(cuid())
+  monitorId  String
+  cause      String?
+  openedAt   DateTime  @default(now())
+  resolvedAt DateTime?
+  alertSent  Boolean   @default(false)
+
+  monitor Monitor @relation(fields: [monitorId], references: [id])
+
+  @@index([monitorId, resolvedAt])
+}
