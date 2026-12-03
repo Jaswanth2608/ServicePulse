@@ -1,14 +1,39 @@
 /**
  * Login - Redirects to Google OAuth
- * Uses redirect flow where Google sends user back with token in URL fragment
+ * Uses redirect flow with PKCE code verifier
  */
 import React from 'react';
 
 export default function Login() {
   const handleLogin = () => {
-    // Redirect to server's Google OAuth endpoint
-    window.location.href = '/api/auth/google';
+    // Generate PKCE code verifier and store in sessionStorage
+    const codeVerifier = generateCodeVerifier();
+    sessionStorage.setItem('oauth_verifier', codeVerifier);
+
+    // Generate SHA-256 code challenge
+    const encoder = new TextEncoder();
+    const data = encoder.encode(codeVerifier);
+    crypto.subtle.digest('SHA-256', data).then(hash => {
+      const codeChallenge = Array.from(new Uint8Array(hash))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('')
+        .replace(/-/g, '_').replace(/\+/g, '-');
+
+      // Redirect to Google OAuth, passing verifier for PKCE binding
+      const googleAuthUrl = `/api/auth/google?code_challenge=${codeChallenge}&verifier=${encodeURIComponent(codeVerifier)}`;
+      window.location.href = googleAuthUrl;
+    });
   };
+
+  /**
+   * Generate a cryptographically secure random string for PKCE verifier
+   */
+  function generateCodeVerifier(length = 43) {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+    const values = new Uint8Array(length);
+    crypto.getRandomValues(values);
+    return Array.from(values, (v) => chars[v % chars.length]).join('');
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center">

@@ -2,23 +2,23 @@
  * AuthCallback Page
  *
  * OAuth callback handler:
- * - Reads token from URL fragment (#token=xxx)
+ * - Reads one-time authorization code from URL query parameter
+ * - Calls POST /api/auth/exchange to get JWT
  * - Stores JWT in localStorage
  * - Updates auth context
  * - Redirects to dashboard on success
  * - Handles errors gracefully
  *
- * When Google redirects back, the token is in the URL fragment (not query params)
- * because fragments are never sent to the server.
- *
  * React StrictMode safe - only executes once on mount
  */
 
 import React, { useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { api } from '../api/client';
 
 export default function AuthCallback() {
   const navigate = useNavigate();
+  const location = useLocation();
   const hasProcessed = useRef(false);
 
   useEffect(() => {
@@ -26,45 +26,59 @@ export default function AuthCallback() {
     if (hasProcessed.current) return;
     hasProcessed.current = true;
 
-    const handleCallback = () => {
-      // Parse token from URL fragment
-      const hash = window.location.hash.substring(1); // Remove #
-      const params = new URLSearchParams(hash);
-
-      const token = params.get('token');
+    const handleCallback = async () => {
+      const params = new URLSearchParams(location.search);
+      const code = params.get('code');
       const error = params.get('error');
 
       // Handle OAuth error
-      if (error || !token) {
-        const errorMessage = error || 'Authentication failed - no token received';
+      if (error) {
+        const errorMessage = params.get('error_description') || 'Authentication failed';
         window.location.href = `/login?error=${encodeURIComponent(errorMessage)}`;
         return;
       }
 
-      // Store the JWT token
-      localStorage.setItem('authToken', token);
+      // Handle missing code
+      if (!code) {
+        window.location.href = '/login?error=Missing%20authorization%20code';
+        return;
+      }
 
-      // Update auth context via custom event
-      window.dispatchEvent(new CustomEvent('auth:login', {
-        detail: {
-          user: {
-            userId: params.get('userId'),
-            email: decodeURIComponent(params.get('email') || ''),
-            name: decodeURIComponent(params.get('name') || '')
-          },
-          token
+      try {
+        // Exchange one-time code for JWT
+        const response = await api.post('/auth/exchange', { code });
+        const { token, user } = response.data;
+
+        if (token) {
+          // Store JWT in localStorage
+          localStorage.setItem('authToken', token);
+
+          // Update auth context via custom event
+          window.dispatchEvent(new CustomEvent('auth:login', {
+            detail: {
+              user: {
+                userId: user.userId || user?.id,
+                email: user?.email,
+                name: user?.name
+              },
+              token
+            }
+          }));
+
+          // Redirect to dashboard
+          navigate('/dashboard', { replace: true });
+        } else {
+          window.location.href = '/login?error=No%20token%20received';
         }
-      }));
-
-      // Clear the URL fragment by navigating to clean URL
-      window.history.replaceState({}, document.title, window.location.pathname);
-
-      // Redirect to dashboard
-      navigate('/dashboard', { replace: true });
+      } catch (err) {
+        console.error('Token exchange failed:', err);
+        const errorMessage = err.response?.data?.error || 'Login failed. Please try again.';
+        window.location.href = `/login?error=${encodeURIComponent(errorMessage)}`;
+      }
     };
 
     handleCallback();
-  }, [navigate]);
+  }, [location.search, navigate]);
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center">
