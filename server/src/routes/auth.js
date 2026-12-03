@@ -1,19 +1,21 @@
 /**
  * Authentication Routes
  *
- * OAuth 2.0 flow with Google for SPA (Single Page Application):
+ * OAuth 2.0 flow with Google:
  *
- * Flow:
+ * Flow (Server-driven callback with fragment redirect):
  * 1. Frontend requests GET /api/auth/google
  *    - Server generates state and PKCE verifier, stores them
- *    - Server redirects to Google OAuth
+ *    - Server redirects to Google OAuth (redirect_uri = SERVER_URL/api/auth/google/callback)
  *
- * 2. Google redirects to GET /auth/callback?code=...&state=...
- *    - AuthCallback page extracts code and state
- *
- * 3. AuthCallback POSTs { code, state } to /api/auth/exchange
+ * 2. Google redirects to GET /api/auth/google/callback (on backend port 3000)
  *    - Server validates state and exchanges code for Google tokens
  *    - Server finds/creates user and returns JWT
+ *    - Server redirects to frontend with token in URL fragment (#token=xxx)
+ *
+ * 3. Frontend (FRONTEND_URL) receives redirect with token in fragment
+ *    - AuthCallback page reads token from fragment
+ *    - Stores in localStorage and redirects to dashboard
  */
 
 import express from 'express';
@@ -28,6 +30,7 @@ const router = express.Router();
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
+const SERVER_URL = process.env.SERVER_URL || 'http://localhost:3000';
 
 /**
  * GET /api/auth/google
@@ -45,19 +48,19 @@ router.get('/google', async (req, res) => {
       .join('')
       .replace(/-/g, '_').replace(/\+/g, '-');
 
-    const encodedState = encodeURIComponent(state);
+    const redirectUri = `${SERVER_URL}/api/auth/google/callback`;
 
     const oauth2Client = new OAuth2Client(
       GOOGLE_CLIENT_ID,
       GOOGLE_CLIENT_SECRET,
-      `${FRONTEND_URL}/auth/callback`
+      redirectUri
     );
 
     const authUrl = oauth2Client.generateAuthUrl({
       access_type: 'offline',
       scope: ['openid', 'profile', 'email'],
-      redirect_uri: `${FRONTEND_URL}/auth/callback`,
-      state: encodedState,
+      redirect_uri: redirectUri,
+      state: state,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256'
     });
@@ -80,28 +83,23 @@ router.get('/google', async (req, res) => {
 });
 
 /**
- * POST /api/auth/exchange
- * Exchange authorization code for JWT token
+ * GET /api/auth/google/callback
+ * Handle Google OAuth callback
+ * Google redirects here with code and state
  *
- * Body: { code: string, state?: string }
- * Returns: JSON with token and user info
- *
- * Validates:
- * - State parameter (CSRF protection)
- * - Code expiry (60 seconds)
- * - PKCE verifier binding
+ * Exchanges code for JWT and redirects to frontend with token in fragment
  */
-router.post('/exchange', async (req, res) => {
+router.get('/google/callback', async (req, res) => {
   try {
-    const { code, state } = req.body;
+    const { code, state } = req.query;
 
-    if (!code) {
-      return res.status(400).json({ error: 'Authorization code required' });
+    if (!code || !state) {
+      return res.redirect(`${FRONTEND_URL}/login?error=missing_oauth_params`);
     }
 
     // Validate state parameter (CSRF protection)
-    if (!state || !global.__oauthTempStore?.has(state)) {
-      return res.status(401).json({ error: 'Invalid OAuth state' });
+    if (!global.__oauthTempStore?.has(state)) {
+      return res.redirect(`${FRONTEND_URL}/login?error=invalid_state`);
     }
 
     const tempData = global.__oauthTempStore.get(state);
@@ -109,19 +107,22 @@ router.post('/exchange', async (req, res) => {
     // Check state expiry (60 seconds)
     if (Date.now() - tempData.createdAt > 60 * 1000) {
       global.__oauthTempStore.delete(state);
-      return res.status(401).json({ error: 'OAuth state expired' });
+      return res.redirect(`${FRONTEND_URL}/login?error=state_expired`);
     }
 
     // Clean up the state entry
     global.__oauthTempStore.delete(state);
 
+    // Create OAuth2 client with PKCE verifier
+    const redirectUri = `${SERVER_URL}/api/auth/google/callback`;
     const oauth2Client = new OAuth2Client(
       GOOGLE_CLIENT_ID,
       GOOGLE_CLIENT_SECRET,
-      `${FRONTEND_URL}/auth/callback`
+      redirectUri
     );
 
-    const { tokens } = await oauth2Client.getToken(code);
+    // Exchange code for tokens using the verifier
+    const { tokens } = await oauth2Client.getToken(code, tempData.verifier);
     oauth2Client.setCredentials(tokens);
 
     const ticket = await oauth2Client.verifyIdToken({
@@ -136,7 +137,7 @@ router.post('/exchange', async (req, res) => {
     const emailVerified = payload.email_verified;
 
     if (!emailVerified) {
-      return res.status(401).json({ error: 'Email not verified with Google' });
+      return res.redirect(`${FRONTEND_URL}/login?error=email_not_verified`);
     }
 
     let user = await prisma.user.findUnique({
@@ -155,17 +156,13 @@ router.post('/exchange', async (req, res) => {
 
     const jwtToken = generateToken(user.id);
 
-    res.json({
-      token: jwtToken,
-      userId: user.id,
-      email: user.email,
-      name: user.name,
-      expiresIn: process.env.JWT_EXPIRES_IN || '1d'
-    });
+    // Redirect to frontend with token in URL fragment
+    // Fragment (#token=xxx) is never sent to the server
+    res.redirect(`${FRONTEND_URL}/auth/callback#token=${jwtToken}&userId=${user.id}&email=${encodeURIComponent(user.email)}&name=${encodeURIComponent(user.name)}&expiresIn=${process.env.JWT_EXPIRES_IN || '1d'}`);
 
   } catch (error) {
-    console.error('Token exchange error:', error.message);
-    res.status(400).json({ error: 'Failed to exchange code for token' });
+    console.error('Google OAuth callback error:', error.message);
+    res.redirect(`${FRONTEND_URL}/login?error=oauth_failed`);
   }
 });
 

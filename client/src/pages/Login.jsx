@@ -1,13 +1,12 @@
-import React from 'react';
-
 /**
  * Login - Redirects to Google OAuth
- * In Phase 2, this will handle Google login flow
+ * Uses redirect flow where Google sends user back with token in URL fragment
  */
+import React from 'react';
+
 export default function Login() {
   const handleLogin = () => {
     // Redirect to server's Google OAuth endpoint
-    // We use a hidden iframe to catch the response to avoid CORS issues
     window.location.href = '/api/auth/google';
   };
 

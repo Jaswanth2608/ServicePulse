@@ -65,6 +65,26 @@ export function AuthProvider({ children }) {
   }, []);
 
   /**
+   * Handle login event from OAuth callback
+   */
+  useEffect(() => {
+    const handleLogin = (event) => {
+      const { user: userData, token } = event.detail || {};
+      if (token) {
+        setToken(token);
+        if (userData) {
+          setUser(userData);
+        } else {
+          loadUser();
+        }
+      }
+    };
+
+    window.addEventListener('auth:login', handleLogin);
+    return () => window.removeEventListener('auth:login', handleLogin);
+  }, [loadUser]);
+
+  /**
    * Login with Google OAuth
    * Redirects to Google OAuth endpoint
    */

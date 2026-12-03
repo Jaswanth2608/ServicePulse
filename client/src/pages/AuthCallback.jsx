@@ -2,22 +2,23 @@
  * AuthCallback Page
  *
  * OAuth callback handler:
- * - Parses code and state from URL
- * - Calls POST /api/auth/exchange with code and state
+ * - Reads token from URL fragment (#token=xxx)
  * - Stores JWT in localStorage
+ * - Updates auth context
  * - Redirects to dashboard on success
  * - Handles errors gracefully
+ *
+ * When Google redirects back, the token is in the URL fragment (not query params)
+ * because fragments are never sent to the server.
  *
  * React StrictMode safe - only executes once on mount
  */
 
 import React, { useEffect, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { api } from '../api/client';
+import { useNavigate } from 'react-router-dom';
 
 export default function AuthCallback() {
   const navigate = useNavigate();
-  const location = useLocation();
   const hasProcessed = useRef(false);
 
   useEffect(() => {
@@ -25,47 +26,45 @@ export default function AuthCallback() {
     if (hasProcessed.current) return;
     hasProcessed.current = true;
 
-    const handleCallback = async () => {
-      const params = new URLSearchParams(location.search);
-      const code = params.get('code');
-      const state = params.get('state');
+    const handleCallback = () => {
+      // Parse token from URL fragment
+      const hash = window.location.hash.substring(1); // Remove #
+      const params = new URLSearchParams(hash);
+
+      const token = params.get('token');
       const error = params.get('error');
 
-      // Handle OAuth error from Google
-      if (error) {
-        const errorMessage = params.get('error_description') || 'Authentication failed';
-        navigate(`/login?error=${encodeURIComponent(errorMessage)}`, { replace: true });
+      // Handle OAuth error
+      if (error || !token) {
+        const errorMessage = error || 'Authentication failed - no token received';
+        window.location.href = `/login?error=${encodeURIComponent(errorMessage)}`;
         return;
       }
 
-      // Handle missing code
-      if (!code) {
-        navigate('/login?error=Missing%20authorization%20code', { replace: true });
-        return;
-      }
+      // Store the JWT token
+      localStorage.setItem('authToken', token);
 
-      try {
-        // Exchange authorization code for JWT token
-        const response = await api.post('/auth/exchange', { code, state });
-        const { token } = response.data;
-
-        if (token) {
-          localStorage.setItem('authToken', token);
-          // Clear the auth callback URL to clean up the URL
-          window.history.replaceState({}, document.title, '/');
-          navigate('/dashboard', { replace: true });
-        } else {
-          navigate('/login?error=No%20token%20received', { replace: true });
+      // Update auth context via custom event
+      window.dispatchEvent(new CustomEvent('auth:login', {
+        detail: {
+          user: {
+            userId: params.get('userId'),
+            email: decodeURIComponent(params.get('email') || ''),
+            name: decodeURIComponent(params.get('name') || '')
+          },
+          token
         }
-      } catch (err) {
-        console.error('Token exchange failed:', err);
-        const errorMessage = err.response?.data?.error || 'Login failed. Please try again.';
-        navigate(`/login?error=${encodeURIComponent(errorMessage)}`, { replace: true });
-      }
+      }));
+
+      // Clear the URL fragment by navigating to clean URL
+      window.history.replaceState({}, document.title, window.location.pathname);
+
+      // Redirect to dashboard
+      navigate('/dashboard', { replace: true });
     };
 
     handleCallback();
-  }, [location.search, navigate]);
+  }, [navigate]);
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center">
