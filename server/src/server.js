@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { PrismaClient } from '@prisma/client';
+import authRoutes from './routes/auth.js';
 
 dotenv.config();
 
@@ -37,11 +38,18 @@ app.get('/', (req, res) => {
     version: '1.0.0',
     endpoints: [
       { path: '/api/health', method: 'GET', description: 'Health check' },
-      { path: '/api/auth/google', method: 'GET', description: 'Google OAuth' },
+      { path: '/api/auth/google', method: 'GET', description: 'Google OAuth redirect' },
+      { path: '/api/auth/google/callback', method: 'GET', description: 'Google OAuth callback' },
+      { path: '/api/auth/me', method: 'GET', description: 'Get current user (auth required)' },
+      { path: '/api/auth/exchange', method: 'POST', description: 'Exchange code for JWT' },
+      { path: '/api/auth/logout', method: 'POST', description: 'Logout' },
       { path: '/api/monitors', method: 'GET|POST', description: 'Monitor CRUD' },
     ]
   });
 });
+
+// Mount auth routes
+app.use('/api/auth', authRoutes);
 
 // Start server
 const PORT = process.env.PORT || 3000;
