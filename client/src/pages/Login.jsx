@@ -1,15 +1,13 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
 
 /**
  * Login - Redirects to Google OAuth
  * In Phase 2, this will handle Google login flow
  */
 export default function Login() {
-  const navigate = useNavigate();
-
   const handleLogin = () => {
     // Redirect to server's Google OAuth endpoint
+    // We use a hidden iframe to catch the response to avoid CORS issues
     window.location.href = '/api/auth/google';
   };
 

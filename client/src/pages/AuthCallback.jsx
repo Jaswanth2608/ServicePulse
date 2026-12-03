@@ -3,7 +3,7 @@
  *
  * OAuth callback handler:
  * - Parses code and state from URL
- * - Exchanges code for JWT token
+ * - Calls POST /api/auth/exchange with code and state
  * - Stores JWT in localStorage
  * - Redirects to dashboard on success
  * - Handles errors gracefully
@@ -13,12 +13,11 @@
 
 import React, { useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext';
+import { api } from '../api/client';
 
 export default function AuthCallback() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { exchangeCode, user } = useAuth();
   const hasProcessed = useRef(false);
 
   useEffect(() => {
@@ -45,21 +44,28 @@ export default function AuthCallback() {
         return;
       }
 
-      // Exchange code for JWT token
-      const result = await exchangeCode(code);
+      try {
+        // Exchange authorization code for JWT token
+        const response = await api.post('/auth/exchange', { code, state });
+        const { token } = response.data;
 
-      if (result.success) {
-        // Add a small delay to ensure localStorage is synced
-        setTimeout(() => {
+        if (token) {
+          localStorage.setItem('authToken', token);
+          // Clear the auth callback URL to clean up the URL
+          window.history.replaceState({}, document.title, '/');
           navigate('/dashboard', { replace: true });
-        }, 100);
-      } else {
-        navigate(`/login?error=${encodeURIComponent(result.error || 'Login failed')}`, { replace: true });
+        } else {
+          navigate('/login?error=No%20token%20received', { replace: true });
+        }
+      } catch (err) {
+        console.error('Token exchange failed:', err);
+        const errorMessage = err.response?.data?.error || 'Login failed. Please try again.';
+        navigate(`/login?error=${encodeURIComponent(errorMessage)}`, { replace: true });
       }
     };
 
     handleCallback();
-  }, [location.search, exchangeCode, navigate]);
+  }, [location.search, navigate]);
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center">
